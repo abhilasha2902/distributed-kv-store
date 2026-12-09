@@ -1,0 +1,14 @@
+cluster: 5 nodes (N=3, R=2, W=2)
+load: 16 threads, 50% reads / 50% writes, 10000 keys, 100-byte values
+machine: 4 CPUs, Java 21.0.13.1, Linux amd64
+preloading keys... done
+warmup 5 s (not measured)...
+measuring 30 s...
+------------------------------------------
+operations:  829,821 in 30.0 s (0 errors)
+throughput:  27,660 ops/sec
+latency p50: 0.521 ms
+latency p99: 1.879 ms
+latency p99.9: 5.386 ms
+latency max: 41.332 ms
+------------------------------------------
