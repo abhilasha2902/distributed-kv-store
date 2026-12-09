@@ -7,6 +7,7 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,6 +59,7 @@ public final class Node implements Closeable {
 
     /** Which nodes the coordinator believes are alive. Stage 3 plugs the failure detector in here. */
     private volatile Predicate<String> liveness = node -> true;
+    private volatile FailureDetector failureDetector;
     private volatile boolean running;
 
     /** Binds the server socket immediately. Port 0 picks a free port (used by tests). */
@@ -93,8 +96,23 @@ public final class Node implements Closeable {
         return peers;
     }
 
-    void setLiveness(Predicate<String> liveness) {
-        this.liveness = liveness;
+    /**
+     * Starts heartbeating every peer (now and any added later). From then on the coordinator
+     * skips nodes the detector has marked dead.
+     */
+    public synchronized void enableFailureDetection(int intervalMs, int maxMisses) {
+        if (failureDetector != null) {
+            return;
+        }
+        FailureDetector fd = new FailureDetector(id, intervalMs, maxMisses);
+        peers.forEach((peerId, client) -> fd.watch(peerId, client.address()));
+        failureDetector = fd;
+        liveness = fd::isAlive;
+    }
+
+    /** What this node's failure detector currently believes (always true without one). */
+    public boolean thinksAlive(String nodeId) {
+        return nodeId.equals(id) || liveness.test(nodeId);
     }
 
     // ---------------------------------------------------------------- membership
@@ -108,10 +126,18 @@ public final class Node implements Closeable {
         if (old != null) {
             old.close();
         }
+        FailureDetector fd = failureDetector;
+        if (fd != null) {
+            fd.watch(peerId, address);
+        }
         ring.addNode(peerId);
     }
 
     public void removePeer(String peerId) {
+        FailureDetector fd = failureDetector;
+        if (fd != null) {
+            fd.unwatch(peerId);
+        }
         ring.removeNode(peerId);
         PeerClient old = peers.remove(peerId);
         if (old != null) {
@@ -123,6 +149,36 @@ public final class Node implements Closeable {
     public List<String> preferenceList(String key) {
         Predicate<String> alive = liveness;
         return ring.getReplicas(key, quorum.replicas(), node -> node.equals(id) || alive.test(node));
+    }
+
+    /**
+     * Called on every existing node after {@code newNodeId} has joined the ring.
+     *
+     * <p>When a node joins, it lands inside some keys' replica lists, and for each such key
+     * exactly one old replica falls off the end of the list (the list is still 3 long). That
+     * old replica is the one that hands the key over: it sends its copy to the new node and
+     * then deletes it locally. Keys whose replica list did not change are not touched, so the
+     * new node receives only its own share of the data.
+     *
+     * @return how many keys this node handed over
+     */
+    public int handOffKeysTo(String newNodeId) {
+        int moved = 0;
+        for (Map.Entry<String, VersionedValue> e : store.entries().entrySet()) {
+            String key = e.getKey();
+            List<String> owners = ring.getReplicas(key, quorum.replicas());
+            if (owners.contains(newNodeId) && !owners.contains(id)) {
+                try {
+                    peer(newNodeId).replicaPut(key, e.getValue());
+                    // Conditional delete: if a newer write reached us meanwhile, keep it.
+                    store.remove(key, e.getValue());
+                    moved++;
+                } catch (IOException ex) {
+                    // Keep our copy; a later read repair or retry can still move it.
+                }
+            }
+        }
+        return moved;
     }
 
     // ---------------------------------------------------------------- server
@@ -139,7 +195,11 @@ public final class Node implements Closeable {
             try {
                 Socket s = server.accept();
                 openSockets.add(s);
-                connectionThreads.execute(() -> serve(s));
+                try {
+                    connectionThreads.execute(() -> serve(s));
+                } catch (RejectedExecutionException shuttingDown) {
+                    s.close();
+                }
             } catch (IOException e) {
                 if (running) {
                     System.err.println(id + ": accept failed: " + e);
@@ -355,11 +415,16 @@ public final class Node implements Closeable {
 
     /**
      * Last-write-wins needs every write to get a timestamp that orders it. We use wall-clock
-     * microseconds, bumped by 1 if needed so this node never hands out the same value twice
-     * (two writes in the same microsecond still get different, increasing timestamps).
+     * time in microseconds, bumped by 1 if needed so this node never hands out the same value
+     * twice (two writes in the same microsecond still get different, increasing timestamps).
+     *
+     * <p>Microseconds, not milliseconds: with millisecond timestamps, two writes to the same key
+     * sent one after the other through two different coordinators within the same millisecond
+     * could be ordered the wrong way round. A test caught exactly that.
      */
     long nextTimestamp() {
-        long nowMicros = System.currentTimeMillis() * 1000;
+        Instant now = Instant.now();
+        long nowMicros = now.getEpochSecond() * 1_000_000L + now.getNano() / 1_000;
         return lastTimestamp.updateAndGet(prev -> Math.max(prev + 1, nowMicros));
     }
 
@@ -369,6 +434,10 @@ public final class Node implements Closeable {
     @Override
     public void close() {
         running = false;
+        FailureDetector fd = failureDetector;
+        if (fd != null) {
+            fd.close();
+        }
         try {
             server.close();
         } catch (IOException ignored) {

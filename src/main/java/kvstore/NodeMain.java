@@ -30,6 +30,7 @@ public final class NodeMain {
         }
         Node node = new Node(myId, me, QuorumConfig.DEFAULT);
         members.forEach(node::addPeer);
+        node.enableFailureDetection(1000, 3); // ping every 1 s, dead after 3 misses
         node.start();
         System.out.println(myId + " listening on " + me + " with " + members.size() + " members");
         Runtime.getRuntime().addShutdownHook(new Thread(node::close));

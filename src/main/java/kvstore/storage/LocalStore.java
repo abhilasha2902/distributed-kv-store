@@ -36,6 +36,11 @@ public final class LocalStore {
         data.remove(key);
     }
 
+    /** Removes the key only if it still holds exactly {@code expected} (no newer write landed). */
+    public boolean remove(String key, VersionedValue expected) {
+        return data.remove(key, expected);
+    }
+
     public int size() {
         return data.size();
     }
