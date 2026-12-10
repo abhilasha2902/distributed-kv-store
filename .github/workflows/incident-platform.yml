@@ -1,0 +1,44 @@
+name: incident-platform CI
+
+on:
+  push:
+    paths: ["incident-platform/**", ".github/workflows/incident-platform.yml"]
+  pull_request:
+    paths: ["incident-platform/**", ".github/workflows/incident-platform.yml"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: incident-platform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      # Unit, web-slice and Testcontainers integration tests.
+      # GitHub's Ubuntu runners have Docker, which Testcontainers uses to start PostgreSQL.
+      - name: Run tests
+        run: ./mvnw -B verify
+
+  docker-smoke-test:
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: incident-platform
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build images and start the stack
+        run: docker compose up --build -d
+      - name: End-to-end smoke test
+        run: ./scripts/smoke-test.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
