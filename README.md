@@ -101,3 +101,11 @@ no acknowledged write lost; all peers marked it dead about 305 ms after the kill
 - **Next steps I would add:** hinted handoff, vector clocks instead of LWW, Merkle-tree
   anti-entropy to repair replicas in the background, gossip-based membership, persistence
   (write-ahead log + SSTables) instead of in-memory storage.
+
+---
+
+## Also in this repository: `incident-platform/`
+
+Two Java 17 / Spring Boot 3.5 microservices (incident-service with PostgreSQL, JPA and Flyway, and a
+stateless alert-ingest-service that calls it over REST), with Docker Compose, GitHub Actions CI and
+JUnit / Mockito / Testcontainers tests. See [incident-platform/README.md](incident-platform/README.md).

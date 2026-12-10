@@ -1,0 +1,46 @@
+# Runs the whole platform locally: Postgres + incident-service + alert-ingest-service.
+#   docker compose up --build
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: incidents
+      POSTGRES_USER: incidents
+      POSTGRES_PASSWORD: incidents
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U incidents -d incidents"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  incident-service:
+    build: ./incident-service
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/incidents
+      DB_USER: incidents
+      DB_PASSWORD: incidents
+      INCIDENT_API_KEY: ${INCIDENT_API_KEY:-dev-incident-key}
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  alert-ingest-service:
+    build: ./alert-ingest-service
+    environment:
+      # Inside the compose network, services reach each other by service name.
+      INCIDENT_SERVICE_URL: http://incident-service:8081
+      INCIDENT_API_KEY: ${INCIDENT_API_KEY:-dev-incident-key}
+      ALERT_API_KEY: ${ALERT_API_KEY:-dev-alert-key}
+    ports:
+      - "8082:8082"
+    depends_on:
+      - incident-service
+
+volumes:
+  pgdata:

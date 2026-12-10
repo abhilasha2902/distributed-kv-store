@@ -1,0 +1,23 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: alert-ingest-service
+
+app:
+  security:
+    # Key that alert senders must put in X-API-Key.
+    api-key: ${ALERT_API_KEY:dev-alert-key}
+
+incident-service:
+  base-url: ${INCIDENT_SERVICE_URL:http://localhost:8081}
+  api-key: ${INCIDENT_API_KEY:dev-incident-key}
+  connect-timeout: 2s
+  read-timeout: 5s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

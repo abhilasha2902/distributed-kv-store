@@ -1,0 +1,28 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: incident-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/incidents}
+    username: ${DB_USER:incidents}
+    password: ${DB_PASSWORD:incidents}
+  jpa:
+    # Flyway owns the schema. Hibernate only checks that entities match the tables.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+
+app:
+  security:
+    # Override with the INCIDENT_API_KEY environment variable outside local development.
+    api-key: ${INCIDENT_API_KEY:dev-incident-key}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
